@@ -1097,8 +1097,7 @@ class GridGuardRequestHandler(BaseHTTPRequestHandler):
                     "source": "RTU-JABANA-01",
                     "timestamp": "14:22:05 CAT",
                     "description": (
-                        "Bus voltage sagged to 104.2 kV (0.947 p.u.) during "
-                        "feeder load transfer."
+                        "Bus voltage sagged to 104.2 kV (0.947 p.u.) during feeder load transfer."
                     ),
                     "evidence_id": "ev-disturbance-cluster-01",
                     "status": "UNACKNOWLEDGED",
@@ -1112,8 +1111,7 @@ class GridGuardRequestHandler(BaseHTTPRequestHandler):
                     "source": "PMU-KIVU-01",
                     "timestamp": "13:58:12 CAT",
                     "description": (
-                        "RoCoF transient +0.024 Hz/s during KivuWatt Unit 2 "
-                        "governor adjustment."
+                        "RoCoF transient +0.024 Hz/s during KivuWatt Unit 2 governor adjustment."
                     ),
                     "evidence_id": "ev-kivuwatt-freq-02",
                     "status": "ACKNOWLEDGED",
@@ -1369,3 +1367,42 @@ def create_dispatcher_server(
     CustomHandler.grid_env = grid_env
 
     return ThreadingHTTPServer((host, port), CustomHandler)
+
+
+if __name__ == "__main__":
+    import sys
+
+    listen_port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+    listen_host = "127.0.0.1"
+    http_server = create_dispatcher_server(host=listen_host, port=listen_port)
+    print("\n" + "=" * 62)
+    print("  GRIDGUARD AI — Rwanda National Dispatch Operator Console")
+    print(f"  Live SCADA UI running at: http://{listen_host}:{listen_port}/")
+    print("  Serving 5 Modular Screens, GIS Map & SQLite Audit Ledger")
+    print("  Press Ctrl+C to terminate.")
+    print("=" * 62 + "\n")
+    try:
+        http_server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[GridGuard] Shutting down Dispatcher HTTP server...")
+        http_server.server_close()
+
+
+if __name__ == "__main__":
+    import sys
+
+    listen_port = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
+    listen_host = "127.0.0.1"
+    http_server = create_dispatcher_server(host=listen_host, port=listen_port)
+    print("\n" + "=" * 62)
+    print("  GRIDGUARD AI — Rwanda National Dispatch Operator Console")
+    print(f"  Live SCADA UI running at: http://{listen_host}:{listen_port}/")
+    print("  Serving 5 Modular Screens, GIS Map & SQLite Audit Ledger")
+    print("  Press Ctrl+C to terminate.")
+    print("=" * 62 + "\n")
+    try:
+        http_server.serve_forever()
+    except KeyboardInterrupt:
+        print("\n[GridGuard] Shutting down Dispatcher HTTP server...")
+        http_server.server_close()
+

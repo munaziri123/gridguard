@@ -154,3 +154,4 @@ export class SubstationDrawerComponent {
     if (this.onClose) this.onClose();
   }
 }
+
