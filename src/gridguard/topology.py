@@ -20,6 +20,7 @@ from pydantic import (
 
 from gridguard.assets import (
     BusAsset,
+    OperationalState,
     SwitchingDeviceAsset,
     TransformerAsset,
     TransmissionLineAsset,
@@ -79,7 +80,8 @@ class TopologySnapshot(ContractModel):
                     f"Line '{line.asset_id}' connects a bus to itself: '{line.from_bus_id}'."
                 )
 
-        # Validate transformer terminals
+        # Validate transformer terminals and voltage consistency
+        buses_by_id = {b.asset_id: b for b in self.buses}
         for tx in self.transformers:
             if tx.from_bus_id not in bus_ids:
                 raise TopologyValidationError(
@@ -93,6 +95,21 @@ class TopologySnapshot(ContractModel):
                 raise TopologyValidationError(
                     f"Transformer '{tx.asset_id}' connects identical buses: '{tx.from_bus_id}'."
                 )
+            # Electrical voltage consistency check
+            bus_from = buses_by_id[tx.from_bus_id]
+            bus_to = buses_by_id[tx.to_bus_id]
+            expected_voltages = {round(tx.primary_voltage_kv, 2), round(tx.secondary_voltage_kv, 2)}
+            actual_voltages = {
+                round(bus_from.nominal_voltage_kv, 2),
+                round(bus_to.nominal_voltage_kv, 2),
+            }
+            if expected_voltages != actual_voltages:
+                err_msg = (
+                    f"Transformer '{tx.asset_id}' ratings ({tx.primary_voltage_kv}kV/"
+                    f"{tx.secondary_voltage_kv}kV) mismatch bus voltages "
+                    f"({bus_from.nominal_voltage_kv}kV, {bus_to.nominal_voltage_kv}kV)."
+                )
+                raise TopologyValidationError(err_msg)
 
         # Validate switch terminal bus
         for sw in self.switches:
@@ -110,18 +127,23 @@ class TopologySnapshot(ContractModel):
 class NetworkGraph:
     """Explicit graph representation of the electricity grid network."""
 
-    def __init__(self, snapshot: TopologySnapshot) -> None:
+    def __init__(self, snapshot: TopologySnapshot, *, energized_only: bool = False) -> None:
         self.snapshot = snapshot
+        self.energized_only = energized_only
         self._adjacency: dict[str, set[str]] = {b.asset_id: set() for b in snapshot.buses}
         self._build_graph()
 
     def _build_graph(self) -> None:
-        """Construct adjacency graph considering branch connectivity."""
+        """Construct adjacency graph considering branch connectivity and operational status."""
         for line in self.snapshot.lines:
+            if self.energized_only and line.operational_state != OperationalState.IN_SERVICE:
+                continue
             self._adjacency[line.from_bus_id].add(line.to_bus_id)
             self._adjacency[line.to_bus_id].add(line.from_bus_id)
 
         for tx in self.snapshot.transformers:
+            if self.energized_only and tx.operational_state != OperationalState.IN_SERVICE:
+                continue
             self._adjacency[tx.from_bus_id].add(tx.to_bus_id)
             self._adjacency[tx.to_bus_id].add(tx.from_bus_id)
 

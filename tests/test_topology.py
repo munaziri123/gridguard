@@ -14,6 +14,7 @@ from gridguard.assets import (
     RenewableGeneratorAsset,
     RenewableType,
     SubstationAsset,
+    TransformerAsset,
     TransmissionLineAsset,
     VoltageLevel,
 )
@@ -265,3 +266,97 @@ def test_network_graph_connectivity_and_islands():
     assert ("bus-a", "bus-b") in components
     assert ("bus-c", "bus-d") in components
     assert graph.neighbors("bus-a") == frozenset({"bus-b"})
+
+
+def test_transformer_voltage_consistency_validation():
+    bus_hv = make_bus("bus-birembo-110", "sub-birembo", voltage=110.0)
+    bus_mv = make_bus("bus-birembo-30", "sub-birembo", voltage=30.0)
+
+    # Valid step-down 110kV/30kV transformer
+    valid_tx = TransformerAsset(
+        asset_id="trafo-birembo-t1",
+        name="Birembo T1 110/30kV 25MVA",
+        network_id="rwanda-national-grid",
+        substation_id="sub-birembo",
+        from_bus_id=bus_hv.asset_id,
+        to_bus_id=bus_mv.asset_id,
+        rated_mva=25.0,
+        primary_voltage_kv=110.0,
+        secondary_voltage_kv=30.0,
+        created_at=NOW,
+        effective_from=NOW,
+    )
+
+    snapshot = TopologySnapshot(
+        network_id="rwanda-national-grid",
+        topology_version="v1.0.0",
+        effective_from=NOW,
+        buses=(bus_hv, bus_mv),
+        lines=(),
+        transformers=(valid_tx,),
+    )
+    assert len(snapshot.transformers) == 1
+
+    # Incompatible transformer voltage rating (e.g. 220kV rated transformer hooked to 110kV bus)
+    incompatible_tx = TransformerAsset(
+        asset_id="trafo-incompatible",
+        name="Incompatible Transformer",
+        network_id="rwanda-national-grid",
+        substation_id="sub-birembo",
+        from_bus_id=bus_hv.asset_id,
+        to_bus_id=bus_mv.asset_id,
+        rated_mva=50.0,
+        primary_voltage_kv=220.0,  # Expected 110kV
+        secondary_voltage_kv=30.0,
+        created_at=NOW,
+        effective_from=NOW,
+    )
+
+    with pytest.raises(ValueError, match="mismatch bus voltages"):
+        TopologySnapshot(
+            network_id="rwanda-national-grid",
+            topology_version="v1.0.0",
+            effective_from=NOW,
+            buses=(bus_hv, bus_mv),
+            lines=(),
+            transformers=(incompatible_tx,),
+        )
+
+
+def test_network_graph_energized_only_filtering():
+    bus_a = make_bus("bus-a", "sub-a")
+    bus_b = make_bus("bus-b", "sub-b")
+
+    line_out_of_service = TransmissionLineAsset(
+        asset_id="line-maintenance",
+        name="Line Under Maintenance",
+        network_id="rwanda-national-grid",
+        from_substation_id="sub-a",
+        to_substation_id="sub-b",
+        from_bus_id=bus_a.asset_id,
+        to_bus_id=bus_b.asset_id,
+        voltage_kv=110.0,
+        length_km=10.0,
+        thermal_rating_mva=50.0,
+        operational_state=OperationalState.OUT_OF_SERVICE,
+        created_at=NOW,
+        effective_from=NOW,
+    )
+
+    snapshot = TopologySnapshot(
+        network_id="rwanda-national-grid",
+        topology_version="v1.0.0",
+        effective_from=NOW,
+        buses=(bus_a, bus_b),
+        lines=(line_out_of_service,),
+        transformers=(),
+    )
+
+    # Physical construction graph includes the branch
+    physical_graph = NetworkGraph(snapshot, energized_only=False)
+    assert physical_graph.is_fully_connected()
+
+    # Energized operational graph respects equipment out of service
+    energized_graph = NetworkGraph(snapshot, energized_only=True)
+    assert not energized_graph.is_fully_connected()
+    assert len(energized_graph.connected_components()) == 2
