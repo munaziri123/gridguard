@@ -22,11 +22,20 @@ venv/
 .coverage
 htmlcov/
 
-# Local databases
+# Local databases and SQLite sidecar files
 *.db
+*.db-wal
+*.db-shm
+*.db-journal
 *.sqlite
 *.sqlite3
+
+# Runtime state and regenerable datasets (audit ledger, SCADA cache)
+data/
 
 # Generated artifacts
 artifacts/*
 !artifacts/.gitkeep
+
+# Scratch files and archives
+*.zip
