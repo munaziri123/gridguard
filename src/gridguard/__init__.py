@@ -64,6 +64,20 @@ from gridguard.correlation import (
     CorrelationRule,
     correlate_events,
 )
+from gridguard.dataset import (
+    ConfidentialityLevel,
+    DataOrigin,
+    DataQualityAuditor,
+    DatasetManifest,
+    DatasetQualityReport,
+    DataSourceRegistry,
+    SCADALoader,
+    SignalQualitySummary,
+    TimeSeriesAlignmentEngine,
+    TimeSeriesPoint,
+    calculate_sha256,
+    generate_rwanda_diurnal_dataset,
+)
 from gridguard.ingestion import (
     IngestionError,
     IngestionErrorCode,
@@ -169,4 +183,17 @@ __all__ = [
     "NetworkGraph",
     "TopologySnapshot",
     "TopologyValidationError",
+    # National Grid Data Engineering (Stage 3)
+    "ConfidentialityLevel",
+    "DataOrigin",
+    "DataQualityAuditor",
+    "DatasetManifest",
+    "DatasetQualityReport",
+    "DataSourceRegistry",
+    "SCADALoader",
+    "SignalQualitySummary",
+    "TimeSeriesAlignmentEngine",
+    "TimeSeriesPoint",
+    "calculate_sha256",
+    "generate_rwanda_diurnal_dataset",
 ]

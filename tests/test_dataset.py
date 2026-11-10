@@ -16,6 +16,7 @@ from gridguard.contracts import (
 from gridguard.dataset import (
     ConfidentialityLevel,
     DataOrigin,
+    DataQualityAuditor,
     DatasetManifest,
     DataSourceRegistry,
     SCADALoader,
@@ -144,6 +145,12 @@ def test_generate_rwanda_diurnal_dataset_and_scada_loader(tmp_path):
     # Ingest using SCADALoader
     records = SCADALoader.load_csv(csv_file)
     assert len(records) == 7200
+
+    # Test DataQualityAuditor reporting
+    report = DataQualityAuditor.audit_dataset(records, dataset_name="Rwanda 1-Day Benchmark Audit")
+    assert report.total_records == 7200
+    assert report.overall_completeness_pct == 100.0
+    assert len(report.signal_summaries) == 5  # Birembo P, F, V, KivuWatt P, Solar P
 
     # Check signal values follow calibrated parameters
     power_records = [
