@@ -126,21 +126,30 @@ def test_time_series_alignment_and_gap_detection():
 
 
 def test_generate_rwanda_diurnal_dataset_and_scada_loader(tmp_path):
-    csv_file, manifest = generate_rwanda_diurnal_dataset(tmp_path, date_str="2026-11-10")
+    # Test generation of a high-resolution 1-day dataset at 1-minute resolution
+    # 1 day * 1440 minutes * 5 concurrent telemetry streams = 7,200 records
+    csv_file, manifest = generate_rwanda_diurnal_dataset(
+        tmp_path,
+        date_str="2026-11-10",
+        interval_seconds=60,
+        days=1,
+    )
 
     assert csv_file.is_file()
     assert manifest.origin == DataOrigin.PUBLIC_BENCHMARK
-    assert manifest.record_count == 72  # 24 hours * 3 signals (P, F, V)
+    assert manifest.record_count == 7200  # 1440 min * 5 signals
     assert not manifest.is_real_utility
     assert manifest.sha256_hash == calculate_sha256(csv_file)
 
     # Ingest using SCADALoader
     records = SCADALoader.load_csv(csv_file)
-    assert len(records) == 72
+    assert len(records) == 7200
 
     # Check signal values follow calibrated parameters
-    power_records = [r for r in records if r.signal_id == "active_power"]
-    assert len(power_records) == 24
+    power_records = [
+        r for r in records if r.signal_id == "active_power" and r.asset.asset_id == "sub-birembo"
+    ]
+    assert len(power_records) == 1440
     max_p = max(r.value for r in power_records)
     min_p = min(r.value for r in power_records)
 
@@ -149,6 +158,6 @@ def test_generate_rwanda_diurnal_dataset_and_scada_loader(tmp_path):
     assert round(min_p, 1) == 195.6
 
     freq_records = [r for r in records if r.signal_id == "frequency"]
-    assert len(freq_records) == 24
+    assert len(freq_records) == 1440
     for fr in freq_records:
         assert 49.95 <= fr.value <= 50.05
