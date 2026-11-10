@@ -5,6 +5,23 @@ Root package exports for the operational processing foundation.
 
 from __future__ import annotations
 
+from gridguard.assets import (
+    AssetKind,
+    AssetRegistry,
+    BaseGridAsset,
+    BusAsset,
+    FeederAsset,
+    GeneratorAsset,
+    GridAsset,
+    OperationalState,
+    RenewableGeneratorAsset,
+    RenewableType,
+    SubstationAsset,
+    SwitchingDeviceAsset,
+    TransformerAsset,
+    TransmissionLineAsset,
+    VoltageLevel,
+)
 from gridguard.audit import (
     AUDIT_SCHEMA_VERSION,
     AuditEvent,
@@ -68,6 +85,11 @@ from gridguard.quality import (
     QualityFinding,
     QualityPolicyConfig,
 )
+from gridguard.topology import (
+    NetworkGraph,
+    TopologySnapshot,
+    TopologyValidationError,
+)
 
 __all__ = [
     # Contracts
@@ -127,4 +149,24 @@ __all__ = [
     "ProcessingPipeline",
     "ProcessingStatus",
     "TelemetryProcessingResult",
+    # Grid Assets (Stage 2)
+    "AssetKind",
+    "AssetRegistry",
+    "BaseGridAsset",
+    "BusAsset",
+    "FeederAsset",
+    "GeneratorAsset",
+    "GridAsset",
+    "OperationalState",
+    "RenewableGeneratorAsset",
+    "RenewableType",
+    "SubstationAsset",
+    "SwitchingDeviceAsset",
+    "TransformerAsset",
+    "TransmissionLineAsset",
+    "VoltageLevel",
+    # Digital-Twin Topology (Stage 2)
+    "NetworkGraph",
+    "TopologySnapshot",
+    "TopologyValidationError",
 ]
