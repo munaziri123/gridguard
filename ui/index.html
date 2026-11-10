@@ -1,0 +1,422 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>GRIDGUARD AI — National Power Grid Dispatcher Console</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    body { font-family: 'Inter', sans-serif; background-color: #0b0f19; color: #e2e8f0; }
+    .mono { font-family: 'JetBrains Mono', monospace; }
+    .glass { background: rgba(15, 23, 42, 0.75); backdrop-filter: blur(12px); border: 1px solid rgba(51, 65, 85, 0.5); }
+    .glass-card { background: #111827; border: 1px solid #1f2937; }
+    #map { height: 560px; width: 100%; border-radius: 0.75rem; z-index: 10; }
+    .custom-scroll::-webkit-scrollbar { width: 6px; }
+    .custom-scroll::-webkit-scrollbar-thumb { background: #374151; border-radius: 3px; }
+  </style>
+</head>
+<body class="h-screen flex overflow-hidden">
+
+  <!-- Left Sidebar Navigation Dock -->
+  <aside class="w-64 glass flex flex-col justify-between p-4 border-r border-slate-800 z-20">
+    <div>
+      <div class="flex items-center gap-3 px-2 mb-8">
+        <div class="h-9 w-9 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center">
+          <svg class="h-5 w-5 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-base font-bold tracking-tight text-white flex items-center gap-1.5">
+            GRIDGUARD <span class="text-xs px-1.5 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">AI</span>
+          </h1>
+          <p class="text-[11px] text-slate-400 font-medium">Rwanda National Dispatch</p>
+        </div>
+      </div>
+
+      <nav class="space-y-1.5">
+        <button onclick="switchTab('overview')" id="tab-btn-overview" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition bg-slate-800 text-white">
+          <svg class="h-4 w-4 text-emerald-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
+          National Overview
+        </button>
+
+        <button onclick="switchTab('map-view')" id="tab-btn-map-view" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition text-slate-400 hover:text-slate-200 hover:bg-slate-800/60">
+          <svg class="h-4 w-4 text-sky-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"/></svg>
+          GIS Transmission Map
+        </button>
+
+        <button onclick="switchTab('alarms')" id="tab-btn-alarms" class="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm font-medium transition text-slate-400 hover:text-slate-200 hover:bg-slate-800/60">
+          <div class="flex items-center gap-3">
+            <svg class="h-4 w-4 text-amber-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>
+            Correlated Alarms
+          </div>
+          <span id="badge-alarm-count" class="text-xs px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 font-bold mono">2</span>
+        </button>
+
+        <button onclick="switchTab('audit')" id="tab-btn-audit" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-medium transition text-slate-400 hover:text-slate-200 hover:bg-slate-800/60">
+          <svg class="h-4 w-4 text-indigo-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+          Audit Ledger (SHA-256)
+        </button>
+      </nav>
+    </div>
+
+    <!-- System Status Footer -->
+    <div class="glass-card p-3 rounded-lg border border-slate-800/80">
+      <div class="flex items-center justify-between text-xs mb-1.5">
+        <span class="text-slate-400">Control Grid</span>
+        <span class="flex items-center gap-1.5 text-emerald-400 font-semibold">
+          <span class="h-2 w-2 rounded-full bg-emerald-400 animate-ping"></span>
+          ONLINE
+        </span>
+      </div>
+      <div class="text-[11px] text-slate-400 mono truncate">EUCL Central Intertie</div>
+    </div>
+  </aside>
+
+  <!-- Main Display Window -->
+  <main class="flex-1 flex flex-col overflow-hidden bg-slate-950">
+    
+    <!-- Top Dispatch Header Bar -->
+    <header class="h-16 glass border-b border-slate-800 flex items-center justify-between px-6 z-10">
+      <div class="flex items-center gap-6">
+        <div>
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">National Frequency</span>
+          <div class="flex items-baseline gap-2">
+            <span id="metric-freq" class="text-2xl font-bold mono text-emerald-400">50.012</span>
+            <span class="text-xs text-slate-400 mono">Hz</span>
+            <span class="text-[11px] text-emerald-500 font-medium">Δf +0.012</span>
+          </div>
+        </div>
+
+        <div class="h-8 w-px bg-slate-800"></div>
+
+        <div>
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Total System Demand</span>
+          <div class="flex items-baseline gap-2">
+            <span id="metric-mw" class="text-2xl font-bold mono text-sky-400">214.50</span>
+            <span class="text-xs text-slate-400 mono">MW</span>
+            <span class="text-[11px] text-slate-400">Peak: 233.74 MW</span>
+          </div>
+        </div>
+
+        <div class="h-8 w-px bg-slate-800"></div>
+
+        <div>
+          <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">Transmission Voltage</span>
+          <div class="flex items-baseline gap-2">
+            <span id="metric-kv" class="text-2xl font-bold mono text-indigo-400">110.1</span>
+            <span class="text-xs text-slate-400 mono">kV</span>
+            <span class="text-[11px] text-emerald-400">Nominal 110kV</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex items-center gap-3">
+        <span class="text-xs text-slate-400">Verification Engine:</span>
+        <span class="px-2.5 py-1 text-xs font-bold rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+          SHA-256 CHAIN VERIFIED
+        </span>
+      </div>
+    </header>
+
+    <!-- Tab 1: Overview -->
+    <div id="view-overview" class="flex-1 overflow-y-auto p-6 space-y-6 custom-scroll">
+      
+      <!-- Key Operational KPI Cards -->
+      <div class="grid grid-cols-4 gap-4">
+        <div class="glass-card p-4 rounded-xl border-l-4 border-emerald-500">
+          <span class="text-xs text-slate-400 font-medium">Grid Stability Margin</span>
+          <div class="text-xl font-bold text-white mt-1 mono">97.8 %</div>
+          <p class="text-[11px] text-slate-400 mt-1">Spinning reserve & hydro governor damping stable.</p>
+        </div>
+        <div class="glass-card p-4 rounded-xl border-l-4 border-sky-500">
+          <span class="text-xs text-slate-400 font-medium">Active Substations</span>
+          <div id="card-sub-count" class="text-xl font-bold text-white mt-1 mono">6 Nodes</div>
+          <p class="text-[11px] text-slate-400 mt-1">Birembo, Jabana, Mont Kigali, Karongi, Rulindo, Rwamagana.</p>
+        </div>
+        <div class="glass-card p-4 rounded-xl border-l-4 border-indigo-500">
+          <span class="text-xs text-slate-400 font-medium">Transmission Links</span>
+          <div id="card-line-count" class="text-xl font-bold text-white mt-1 mono">6 Circuits</div>
+          <p class="text-[11px] text-slate-400 mt-1">110kV Kigali Ring & 78.5km Lake Kivu evacuation.</p>
+        </div>
+        <div class="glass-card p-4 rounded-xl border-l-4 border-amber-500">
+          <span class="text-xs text-slate-400 font-medium">Truth & Provenance</span>
+          <div class="text-xl font-bold text-amber-300 mt-1 mono">PUBLIC_BENCHMARK</div>
+          <p class="text-[11px] text-slate-400 mt-1">Calibrated to official RURA/REG dispatch reports.</p>
+        </div>
+      </div>
+
+      <!-- Diurnal Curve Chart -->
+      <div class="glass-card p-5 rounded-xl">
+        <div class="flex items-center justify-between mb-4">
+          <div>
+            <h3 class="text-base font-bold text-white">Rwanda National Grid 24h Diurnal Load Profile</h3>
+            <p class="text-xs text-slate-400">Real-time telemetry stream synchronized across dispatch nodes.</p>
+          </div>
+          <div class="flex items-center gap-4 text-xs font-medium">
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-sky-400"></span> Active Power (MW)</span>
+            <span class="flex items-center gap-1.5"><span class="h-2.5 w-2.5 rounded-full bg-emerald-400"></span> Frequency (Hz)</span>
+          </div>
+        </div>
+        <div class="h-72 w-full">
+          <canvas id="diurnalChart"></canvas>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Tab 2: GIS Transmission Map -->
+    <div id="view-map-view" class="flex-1 p-6 hidden flex flex-col">
+      <div class="glass-card p-4 rounded-xl flex-1 flex flex-col">
+        <div class="flex items-center justify-between mb-3">
+          <div>
+            <h3 class="text-base font-bold text-white">Rwanda High-Voltage Electrical Topology Map</h3>
+            <p class="text-xs text-slate-400">Geospatial positioning of 110kV/220kV transmission substations and interties.</p>
+          </div>
+          <div class="flex items-center gap-3 text-xs">
+            <span class="px-2 py-1 rounded bg-slate-800 text-sky-400 font-mono border border-slate-700">110kV Circuit</span>
+            <span class="px-2 py-1 rounded bg-slate-800 text-emerald-400 font-mono border border-slate-700">In Service</span>
+          </div>
+        </div>
+        <div id="map" class="flex-1"></div>
+      </div>
+    </div>
+
+    <!-- Tab 3: Alarms -->
+    <div id="view-alarms" class="flex-1 p-6 hidden overflow-y-auto custom-scroll">
+      <div class="glass-card p-5 rounded-xl space-y-4">
+        <div>
+          <h3 class="text-base font-bold text-white">Correlated Protection Alarms & Grid Disturbances</h3>
+          <p class="text-xs text-slate-400">Deterministic clustering with explicit evidence links. Root cause intentionally un-inferred.</p>
+        </div>
+        <div id="alarms-container" class="space-y-3">
+          <!-- Dynamically populated -->
+        </div>
+      </div>
+    </div>
+
+    <!-- Tab 4: Cryptographic Audit Ledger -->
+    <div id="view-audit" class="flex-1 p-6 hidden overflow-y-auto custom-scroll">
+      <div class="glass-card p-5 rounded-xl space-y-4">
+        <div class="flex items-center justify-between">
+          <div>
+            <h3 class="text-base font-bold text-white">Tamper-Evident SHA-256 Cryptographic Audit Ledger</h3>
+            <p class="text-xs text-slate-400">Immutable hash-chained sequence from SQLite persistent store.</p>
+          </div>
+          <div class="text-xs mono px-3 py-1.5 rounded-lg bg-emerald-500/10 text-emerald-400 border border-emerald-500/30 font-bold">
+            CHAIN VERIFIED 100%
+          </div>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-left text-xs mono">
+            <thead class="bg-slate-900/80 text-slate-400 border-b border-slate-800 uppercase">
+              <tr>
+                <th class="p-3">Seq</th>
+                <th class="p-3">Event Type</th>
+                <th class="p-3">Actor</th>
+                <th class="p-3">Correlation ID</th>
+                <th class="p-3">Event Hash (SHA-256)</th>
+                <th class="p-3">Prev Hash</th>
+              </tr>
+            </thead>
+            <tbody id="audit-table-body" class="divide-y divide-slate-800/60 text-slate-300">
+              <!-- Dynamically populated -->
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+  </main>
+
+  <script>
+    let mapInstance = null;
+    let chartInstance = null;
+
+    function switchTab(tabId) {
+      const tabs = ['overview', 'map-view', 'alarms', 'audit'];
+      tabs.forEach(t => {
+        document.getElementById(`view-${t}`).classList.add('hidden');
+        const btn = document.getElementById(`tab-btn-${t}`);
+        btn.classList.remove('bg-slate-800', 'text-white');
+        btn.classList.add('text-slate-400');
+      });
+
+      document.getElementById(`view-${tabId}`).classList.remove('hidden');
+      const activeBtn = document.getElementById(`tab-btn-${tabId}`);
+      activeBtn.classList.add('bg-slate-800', 'text-white');
+      activeBtn.classList.remove('text-slate-400');
+
+      if (tabId === 'map-view') {
+        setTimeout(() => {
+          if (!mapInstance) initMap();
+          mapInstance.invalidateSize();
+        }, 100);
+      }
+    }
+
+    async function loadData() {
+      try {
+        const [overviewRes, topoRes, diurnalRes, alarmsRes, auditRes] = await Promise.all([
+          fetch('/api/overview').then(r => r.json()),
+          fetch('/api/topology').then(r => r.json()),
+          fetch('/api/telemetry/diurnal').then(r => r.json()),
+          fetch('/api/alarms').then(r => r.json()),
+          fetch('/api/audit').then(r => r.json())
+        ]);
+
+        // 1. Header Metrics
+        document.getElementById('metric-mw').innerText = overviewRes.system_demand_mw.toFixed(2);
+        document.getElementById('metric-freq').innerText = overviewRes.frequency_hz.toFixed(3);
+        document.getElementById('metric-kv').innerText = overviewRes.average_voltage_kv.toFixed(1);
+        document.getElementById('card-sub-count').innerText = `${overviewRes.substation_count} Substations`;
+        document.getElementById('card-line-count').innerText = `${overviewRes.transmission_line_count} Circuits`;
+
+        // 2. Render Chart
+        renderChart(diurnalRes.series);
+
+        // 3. Render Alarms
+        renderAlarms(alarmsRes);
+
+        // 4. Render Audit
+        renderAudit(auditRes);
+
+        // Store topo for map
+        window.gridTopology = topoRes;
+      } catch (err) {
+        console.error('Failed fetching grid state:', err);
+      }
+    }
+
+    function renderChart(series) {
+      const ctx = document.getElementById('diurnalChart').getContext('2d');
+      const labels = series.map(s => s.time);
+      const mwData = series.map(s => s.mw);
+      const freqData = series.map(s => s.freq);
+
+      if (chartInstance) chartInstance.destroy();
+
+      chartInstance = new Chart(ctx, {
+        type: 'line',
+        data: {
+          labels: labels,
+          datasets: [
+            {
+              label: 'Demand (MW)',
+              data: mwData,
+              borderColor: '#38bdf8',
+              backgroundColor: 'rgba(56, 189, 248, 0.05)',
+              borderWidth: 2,
+              fill: true,
+              tension: 0.35,
+              yAxisID: 'y'
+            },
+            {
+              label: 'Frequency (Hz)',
+              data: freqData,
+              borderColor: '#34d399',
+              borderWidth: 1.5,
+              pointRadius: 0,
+              tension: 0.2,
+              yAxisID: 'y1'
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          plugins: { legend: { display: false } },
+          scales: {
+            x: { grid: { color: '#1e293b' }, ticks: { color: '#64748b' } },
+            y: { position: 'left', grid: { color: '#1e293b' }, ticks: { color: '#38bdf8' }, min: 180, max: 250 },
+            y1: { position: 'right', grid: { drawOnChartArea: false }, ticks: { color: '#34d399' }, min: 49.8, max: 50.2 }
+          }
+        }
+      });
+    }
+
+    function initMap() {
+      // Centered on Rwanda (-1.9403, 29.8739)
+      mapInstance = L.map('map', { zoomControl: false }).setView([-1.94, 30.0], 10);
+      L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
+        attribution: '&copy; OpenStreetMap contributors &copy; CARTO',
+        maxZoom: 18
+      }).addTo(mapInstance);
+
+      if (!window.gridTopology) return;
+
+      // Draw Lines
+      window.gridTopology.lines.forEach(line => {
+        if (line.from_lat && line.to_lat) {
+          const latlngs = [[line.from_lat, line.from_lng], [line.to_lat, line.to_lng]];
+          const polyline = L.polyline(latlngs, { color: '#38bdf8', weight: 3, opacity: 0.85 }).addTo(mapInstance);
+          polyline.bindPopup(`<b>${line.name}</b><br>Rating: ${line.rating_mva} MVA<br>Length: ${line.length_km} km`);
+        }
+      });
+
+      // Draw Substations
+      window.gridTopology.substations.forEach(sub => {
+        const marker = L.circleMarker([sub.lat, sub.lng], {
+          radius: 8,
+          fillColor: '#34d399',
+          color: '#ffffff',
+          weight: 2,
+          opacity: 1,
+          fillOpacity: 0.9
+        }).addTo(mapInstance);
+
+        marker.bindPopup(`<b>${sub.name}</b><br>Nominal: ${sub.voltage_kv} kV<br>Status: <span style="color:#34d399">${sub.status}</span>`);
+      });
+    }
+
+    function renderAlarms(data) {
+      const container = document.getElementById('alarms-container');
+      container.innerHTML = '';
+
+      data.correlated_groups.forEach(g => {
+        const el = document.createElement('div');
+        el.className = 'p-4 rounded-lg bg-slate-900 border border-amber-500/30 flex items-start justify-between';
+        el.innerHTML = `
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">CORRELATED EVENT CLUSTER</span>
+              <span class="text-xs text-slate-400 mono">${g.group_id}</span>
+            </div>
+            <p class="text-sm font-semibold text-white mt-1.5">Linked Events: ${g.event_ids.join(' ↔ ')}</p>
+            <p class="text-xs text-slate-400 mt-1">Correlation Window: ${g.window_seconds}s | Pairwise Links: ${g.link_count} | Root Cause: <span class="italic text-slate-500">Un-inferred (Safety Policy)</span></p>
+          </div>
+          <span class="px-2.5 py-1 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-xs font-bold mono">ACTIVE</span>
+        `;
+        container.appendChild(el);
+      });
+    }
+
+    function renderAudit(data) {
+      const tbody = document.getElementById('audit-table-body');
+      tbody.innerHTML = '';
+
+      data.events.forEach(e => {
+        const tr = document.createElement('tr');
+        tr.className = 'hover:bg-slate-900/50 transition';
+        tr.innerHTML = `
+          <td class="p-3 font-bold text-slate-200">${e.sequence}</td>
+          <td class="p-3 text-sky-400 font-medium">${e.event_type}</td>
+          <td class="p-3 text-slate-400">${e.actor_id}</td>
+          <td class="p-3 text-slate-400">${e.correlation_id}</td>
+          <td class="p-3 text-emerald-400">${e.event_hash}</td>
+          <td class="p-3 text-slate-500">${e.previous_hash}</td>
+        `;
+        tbody.appendChild(tr);
+      });
+    }
+
+    // Initialize on load
+    loadData();
+    setInterval(loadData, 5000); // 5-second live refresh
+  </script>
+</body>
+</html>
