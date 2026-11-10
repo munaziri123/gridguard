@@ -4,8 +4,8 @@
 > Paste or upload this file at the start of every new Claude conversation.
 > If this file and a conversation disagree, the repository and this file win.
 
-Last updated: 2026-11-10
-Updated by: Claude (handoff from Antigravity)
+Last updated: 2026-11-10 (end of session 1)
+Updated by: Claude
 
 ---
 
@@ -54,22 +54,17 @@ Run the app:
 
 ## 3. Verified baseline
 
-Verified by Claude on 2026-11-10 in a Linux sandbox from the uploaded zip (fresh dependency install).
-Re-verify on the Windows machine and update the numbers below.
+Verified on the user's Windows machine AND in a clean throwaway venv installed only from `pyproject.toml` (2026-11-10).
 
 | Check | Result |
 |---|---|
 | `pytest -q` | **184 passed** |
 | `ruff check src tests` | **All checks passed** |
-| `ruff format --check src tests` | **FAIL**: `src/gridguard/server.py` would be reformatted |
+| `ruff format --check src tests` | **31 files already formatted** |
+| Clean install (`pip install -e .` then `import gridguard`) | OK, only pydantic installed |
 
-The older "16 failed, 140 passed" state in `readme.txt` is out of date.
-
-Git state: about 30 modified files plus untracked `data/`, `readme.txt`, `src/gridguard/__main__.py`.
-Most of the diff is CRLF/LF line-ending churn (about 5,600 raw changed lines vs about 460 ignoring CR).
-Last commit: `1b7f7c8 feat(ui): build modular SCADA operator console ...`
-
----
+Git: branch `main`, working tree clean. Latest commit `e2b6119` (push to `origin/main` pending confirmation by the user).
+Third-party imports in `src` and `tests`: **pydantic only**.
 
 ## 4. What exists (verified by reading the code)
 
@@ -103,6 +98,8 @@ Last commit: `1b7f7c8 feat(ui): build modular SCADA operator console ...`
 
 ## 5. Known defects and risks (priority order)
 
+Fixed in session 1 (removed from the table): `pyproject.toml` dependencies, repo clutter and line endings, `server.py` formatting.
+
 | # | Severity | Issue | Where |
 |---|---|---|---|
 | 1 | High | **Server bypasses the trusted core.** It does not use `ProcessingPipeline` or `TelemetryIngestionBoundary`. Data reaches operators without ingestion, quality assessment or audit. | `server.py` |
@@ -110,20 +107,18 @@ Last commit: `1b7f7c8 feat(ui): build modular SCADA operator console ...`
 | 3 | High | **Hardcoded generation mix** (e.g. hydro 115.4 MW / 53.8%) in `/api/overview`. Fabricated figures shown as live KPIs. | `server.py` (about line 931 onward) |
 | 4 | Medium | `/api/audit` reports `calibrated_synthetic_pct: 0.0` for an entirely simulated dataset. Misleading. | `server.py` (about line 1153) |
 | 5 | Medium | No authentication or authorization on the HTTP server (acceptable on 127.0.0.1 for dev; blocking for any live use). | `server.py` |
-| 6 | Medium | Stage 1 closure items not done: no module-guarantee docs, no SQLite/checkpoint recovery review, no full pipeline integration tests, formatting failing. | repo-wide |
+| 6 | Medium | Stage 1 closure items not done: no module-guarantee docs, no SQLite/checkpoint recovery review, no full pipeline integration tests. | repo-wide |
 | 7 | Medium | `server.py` is a single 1,400-line file; hard to test and review. | `server.py` |
-| 8 | Low | `pyproject.toml` lists pandapower/scipy as core deps; Pydantic is only in the `api` extra but the core needs it. | `pyproject.toml` |
-| 9 | Low | `AssetRegistry` docstring says "thread-safe" and "register or update", but it has no lock and rejects duplicates. | `assets.py` |
-| 10 | Low | `NetworkGraph.connected_components` uses `queue.pop(0)` (O(n²)); use `collections.deque`. | `topology.py` |
-| 11 | Low | Repo clutter: `100`, `rc tests`, `gridguard-audit-review.zip`, `.coverage`, `__pycache__`, `.pytest_cache`. Inconsistent line endings. | repo root |
+| 8 | Low | `AssetRegistry` docstring says "thread-safe" and "register or update", but it has no lock and rejects duplicates. | `assets.py` |
+| 9 | Low | `NetworkGraph.connected_components` uses `queue.pop(0)` (O(n²)); use `collections.deque`. | `topology.py` |
 
 ---
 
 ## 6. Plan (do in order; do not skip stages)
 
 ### Phase A: Close Stage 1 properly
-1. Repo hygiene: delete/ignore clutter, add `.gitattributes` (normalize line endings), fix `.gitignore`, run `ruff format`, commit.
-2. Fix `pyproject.toml` dependencies.
+1. DONE. Repo hygiene: clutter untracked, `.gitignore` fixed (`data/` ignored), `.gitattributes` added (LF), formatting fixed.
+2. DONE. `pyproject.toml`: pydantic is a core dependency; unused libraries removed (re-add per stage, with the code that uses them).
 3. Stage 1 Technical Assessment document (`docs/STAGE1_ASSESSMENT.md`).
 4. Pipeline integration tests (telemetry end-to-end, audit-failure paths, event path, SQLite-backed ledger, checkpoint recovery).
 5. SQLite audit and checkpoint review (tamper, rollback, concurrency, recovery).
@@ -147,7 +142,8 @@ Last commit: `1b7f7c8 feat(ui): build modular SCADA operator console ...`
 
 ## 7. Next action
 
-**Phase A, step 1: repo hygiene and formatting.** Not started.
+**Phase A, step 3 and 4:** read all existing tests, then write the Stage 1 Technical Assessment and the pipeline integration tests (telemetry end to end, audit-failure paths, event path, SQLite-backed ledger). Not started.
+Before starting: user confirms `git push origin main` succeeded.
 
 ---
 
@@ -157,6 +153,9 @@ Last commit: `1b7f7c8 feat(ui): build modular SCADA operator console ...`
 |---|---|
 | 2026-11-10 | Project continues with Claude. Workflow: Claude writes complete files; the user pastes them into VS Code, runs the three verification commands, and pastes the full output back. |
 | 2026-11-10 | `PROJECT_STATE.md` is the handoff record between sessions. |
+| 2026-11-10 | `data/` (audit DB, SCADA cache CSV) is runtime state: ignored by Git, regenerable. |
+| 2026-11-10 | Line endings normalized to LF via `.gitattributes`. |
+| 2026-11-10 | Dependencies are declared only when code imports them. |
 
 ---
 
@@ -177,3 +176,4 @@ Last commit: `1b7f7c8 feat(ui): build modular SCADA operator console ...`
 | Date | Summary | Baseline after |
 |---|---|---|
 | 2026-11-10 | Handoff review of the whole repository; created this file. No code changed. | 184 passed, lint OK, format FAIL (`server.py`) |
+| 2026-11-10 (end) | Phase A steps 1-2 done: repo cleaned, formatting fixed, `.gitattributes` added, `pyproject.toml` corrected and proven by clean-venv install. | 184 passed, lint OK, format OK |
