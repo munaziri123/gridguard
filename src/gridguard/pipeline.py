@@ -1,14 +1,47 @@
 """Orchestration for GRIDGUARD AI telemetry and event processing.
 
-This layer coordinates existing validation, quality, correlation, and audit
-components. It does not infer events from measurements or issue grid controls.
-A processing operation is only returned as successful after its audit record
-has been appended successfully.
+This module coordinates ingestion, quality assessment, event correlation,
+and audit recording through a single processing entry point. It does not
+perform transport-level security, SCADA protocol adaptation, durable storage
+of measurements, or automated control actions.
+
+Processing guarantees
+---------------------
+* Every successful telemetry or event operation produces exactly one
+  audit record.
+* Every processing failure that reaches the pipeline boundary is audited
+  before the exception is re-raised, unless the audit ledger itself is
+  unavailable.
+* When both processing and audit fail, the audit error is raised with
+  the processing error chained as its ``__cause__``.
+* The pipeline never silently discards a processing or audit failure.
+* Audit payloads never contain raw measurement values. Only metadata
+  (measurement ID, source ID, assessment status, findings, eligibility)
+  is recorded.
+* Quality assessments performed by the ingestion boundary are reused;
+  the pipeline does not re-assess accepted measurements.
+* Ingestion results are validated for internal consistency before
+  processing continues. Malformed results cause the pipeline to fail
+  closed.
+* Correlation results are deterministic for the same input events and
+  configuration.
+
+Error handling
+--------------
+* ``process_telemetry`` may raise ``ValueError`` for invalid correlation
+  IDs or timestamps, ``TypeError`` for unsupported ingestion results, or
+  any exception from the ingestion boundary or audit ledger.
+* ``process_events`` may raise ``ValueError`` for invalid correlation
+  IDs, timestamps, or duplicate events, ``TypeError`` for non-EventRecord
+  inputs, or any exception from the correlation engine or audit ledger.
+* In both methods, audit failures during error recording produce a
+  chained exception: the audit error wraps the original processing error
+  as ``__cause__``.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -16,12 +49,22 @@ from typing import Any, Protocol
 from uuid import uuid4
 
 from gridguard.audit import AuditEvent
-from gridguard.correlation import CorrelationConfig, CorrelationResult, correlate_events
-from gridguard.ingestion import IngestionResult, IngestionStatus, TelemetryIngestionBoundary
+from gridguard.contracts import EventRecord, MeasurementRecord
+from gridguard.correlation import (
+    CorrelationConfig,
+    CorrelationResult,
+    correlate_events,
+)
+from gridguard.ingestion import (
+    IngestionResult,
+    IngestionStatus,
+    TelemetryIngestionBoundary,
+)
+from gridguard.quality import QualityAssessment
 
 
 class AuditLedger(Protocol):
-    """Minimum append contract required from an audit ledger implementation."""
+    """Minimum append contract required from an audit ledger."""
 
     def append(
         self,
@@ -48,8 +91,6 @@ class ProcessingStatus(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class TelemetryProcessingResult:
-    """Telemetry ingestion outcome and the audit event that records it."""
-
     processing_id: str
     correlation_id: str
     completed_at: datetime
@@ -60,8 +101,6 @@ class TelemetryProcessingResult:
 
 @dataclass(frozen=True, slots=True)
 class EventProcessingResult:
-    """Event correlation outcome and the audit event that records it."""
-
     processing_id: str
     correlation_id: str
     completed_at: datetime
@@ -72,12 +111,6 @@ class EventProcessingResult:
 
 @dataclass(frozen=True, slots=True)
 class ProcessingPipeline:
-    """Coordinate ingestion/correlation and append tamper-evident audit records.
-
-    ``audit_ledger`` may be an InMemoryAuditLedger or SQLiteAuditLedger. The
-    pipeline depends only on their shared append interface.
-    """
-
     ingestion_boundary: TelemetryIngestionBoundary
     audit_ledger: AuditLedger
     actor_id: str = "gridguard-pipeline"
@@ -102,47 +135,70 @@ class ProcessingPipeline:
         received_at: datetime,
         correlation_id: str | None = None,
     ) -> TelemetryProcessingResult:
-        """Validate one telemetry payload, reuse its assessment, and audit it.
-
-        Mapping payloads use ``ingest_mapping``; text/bytes use ``ingest_json``.
-        Other payload types are passed to the boundary so it can return its
-        normal sanitized rejection result.
-        """
-        completed_at = self._utc_now()
+        """Ingest telemetry, reuse its assessment, and audit the outcome."""
         processing_id = self._new_id("proc-")
-        audit_correlation_id = correlation_id or self._new_id("run-")
+        audit_correlation_id = self._resolve_correlation_id(correlation_id)
 
-        if isinstance(payload, Mapping):
-            ingestion = self.ingestion_boundary.ingest_mapping(payload, received_at=received_at)
-        else:
-            ingestion = self.ingestion_boundary.ingest_json(payload, received_at=received_at)
+        try:
+            if isinstance(payload, Mapping):
+                ingestion = self.ingestion_boundary.ingest_mapping(
+                    payload,
+                    received_at=received_at,
+                )
+            else:
+                ingestion = self.ingestion_boundary.ingest_json(
+                    payload,
+                    received_at=received_at,
+                )
 
-        if ingestion.status == IngestionStatus.REJECTED_VALIDATION:
+            self._validate_ingestion_result(ingestion)
+
+        except Exception as processing_error:
+            self._audit_processing_failure(
+                occurred_at=self._utc_now(),
+                event_type="telemetry.ingestion.failed",
+                processing_id=processing_id,
+                correlation_id=audit_correlation_id,
+                subject_type="telemetry_processing",
+                error=processing_error,
+            )
+            raise
+
+        completed_at = self._utc_now()
+
+        if ingestion.status is IngestionStatus.REJECTED_VALIDATION:
             status = ProcessingStatus.REJECTED
             event_type = "telemetry.ingestion.rejected"
-            measurement = None
-            audit_payload: dict[str, Any] = {
+            subject_type = "telemetry_processing"
+            subject_id = processing_id
+            audit_payload = {
                 "processing_id": processing_id,
                 "ingestion_status": ingestion.status.value,
                 "error_codes": [error.code.value for error in ingestion.errors],
                 "error_count": len(ingestion.errors),
             }
-            subject_id = processing_id
         else:
             measurement = ingestion.measurement
             assessment = ingestion.assessment
-            # The boundary guarantees both values for accepted results. Guard
-            # this invariant explicitly so a broken adapter cannot be audited
-            # as a successful operation.
-            if measurement is None or assessment is None:
-                raise RuntimeError("Accepted ingestion result is missing its record or assessment.")
 
-            status = (
-                ProcessingStatus.ACCEPTED
-                if ingestion.status == IngestionStatus.ACCEPTED
-                else ProcessingStatus.ACCEPTED_WITH_FINDINGS
-            )
+            if ingestion.status is IngestionStatus.ACCEPTED:
+                status = ProcessingStatus.ACCEPTED
+            elif ingestion.status is IngestionStatus.ACCEPTED_WITH_FINDINGS:
+                status = ProcessingStatus.ACCEPTED_WITH_FINDINGS
+            else:
+                error = TypeError("Unsupported ingestion status.")
+                self._audit_processing_failure(
+                    occurred_at=completed_at,
+                    event_type="telemetry.ingestion.failed",
+                    processing_id=processing_id,
+                    correlation_id=audit_correlation_id,
+                    subject_type="telemetry_processing",
+                    error=error,
+                )
+                raise error
+
             event_type = "telemetry.ingestion.accepted"
+            subject_type = "measurement"
             subject_id = measurement.measurement_id
             audit_payload = {
                 "processing_id": processing_id,
@@ -157,14 +213,11 @@ class ProcessingPipeline:
                 "eligible_for_operational_decision": (assessment.eligible_for_operational_decision),
             }
 
-        # Do not catch audit exceptions: callers must see that the operation
-        # could not be durably recorded. No success result is returned.
-        audit_event = self.audit_ledger.append(
+        audit_event = self._append_audit(
             occurred_at=completed_at,
             event_type=event_type,
-            actor_id=self.actor_id,
             correlation_id=audit_correlation_id,
-            subject_type="measurement" if measurement is not None else "telemetry_processing",
+            subject_type=subject_type,
             subject_id=subject_id,
             payload=audit_payload,
         )
@@ -180,43 +233,39 @@ class ProcessingPipeline:
 
     def process_events(
         self,
-        events: Any,
+        events: Iterable[EventRecord],
         *,
         completed_at: datetime | None = None,
         correlation_id: str | None = None,
     ) -> EventProcessingResult:
-        """Correlate validated EventRecord objects and audit the result.
-
-        Correlation failures are recorded as sanitized failure events before
-        the original exception is re-raised. If that audit append also fails,
-        the audit exception is raised with the processing exception as cause.
-        """
-        timestamp = self._normalize_time(completed_at or self._utc_now())
+        """Correlate supplied events and audit the outcome."""
+        timestamp = self._normalize_time(
+            completed_at if completed_at is not None else self._utc_now()
+        )
         processing_id = self._new_id("proc-")
-        audit_correlation_id = correlation_id or self._new_id("run-")
+        audit_correlation_id = self._resolve_correlation_id(correlation_id)
 
         try:
+            if isinstance(events, (str, bytes, Mapping)):
+                raise TypeError("events must be an iterable of EventRecord objects.")
+
             materialized = tuple(events)
+            if any(not isinstance(event, EventRecord) for event in materialized):
+                raise TypeError("Every item in events must be an EventRecord.")
+
             correlation = correlate_events(
                 materialized,
                 config=self.correlation_config,
             )
         except Exception as processing_error:
-            try:
-                self.audit_ledger.append(
-                    occurred_at=timestamp,
-                    event_type="events.correlation.failed",
-                    actor_id=self.actor_id,
-                    correlation_id=audit_correlation_id,
-                    subject_type="event_processing",
-                    subject_id=processing_id,
-                    payload={
-                        "processing_id": processing_id,
-                        "error_type": type(processing_error).__name__,
-                    },
-                )
-            except Exception as audit_error:
-                raise audit_error from processing_error
+            self._audit_processing_failure(
+                occurred_at=timestamp,
+                event_type="events.correlation.failed",
+                processing_id=processing_id,
+                correlation_id=audit_correlation_id,
+                subject_type="event_processing",
+                error=processing_error,
+            )
             raise
 
         audit_payload = {
@@ -235,10 +284,10 @@ class ProcessingPipeline:
             ],
             "ungrouped_event_ids": list(correlation.ungrouped_event_ids),
         }
-        audit_event = self.audit_ledger.append(
+
+        audit_event = self._append_audit(
             occurred_at=timestamp,
             event_type="events.correlation.completed",
-            actor_id=self.actor_id,
             correlation_id=audit_correlation_id,
             subject_type="event_processing",
             subject_id=processing_id,
@@ -253,6 +302,86 @@ class ProcessingPipeline:
             correlation=correlation,
             audit_event=audit_event,
         )
+
+    @staticmethod
+    def _validate_ingestion_result(ingestion: object) -> None:
+        if not isinstance(ingestion, IngestionResult):
+            raise TypeError("ingestion boundary must return an IngestionResult.")
+
+        if not isinstance(ingestion.status, IngestionStatus):
+            raise TypeError("IngestionResult contains an unsupported status.")
+
+        if ingestion.status is IngestionStatus.REJECTED_VALIDATION:
+            if ingestion.measurement is not None or ingestion.assessment is not None:
+                raise ValueError(
+                    "Rejected ingestion results must not contain a measurement or assessment."
+                )
+            if not ingestion.errors:
+                raise ValueError("Rejected ingestion results must contain at least one error.")
+            return
+
+        if not isinstance(ingestion.measurement, MeasurementRecord):
+            raise TypeError("Accepted ingestion results must contain a MeasurementRecord.")
+        if not isinstance(ingestion.assessment, QualityAssessment):
+            raise TypeError("Accepted ingestion results must contain a QualityAssessment.")
+        if ingestion.errors:
+            raise ValueError("Accepted ingestion results must not contain validation errors.")
+
+    def _append_audit(
+        self,
+        *,
+        occurred_at: datetime,
+        event_type: str,
+        correlation_id: str,
+        subject_type: str,
+        subject_id: str,
+        payload: Mapping[str, Any],
+    ) -> AuditEvent:
+        event = self.audit_ledger.append(
+            occurred_at=occurred_at,
+            event_type=event_type,
+            actor_id=self.actor_id,
+            correlation_id=correlation_id,
+            subject_type=subject_type,
+            subject_id=subject_id,
+            payload=payload,
+        )
+        if not isinstance(event, AuditEvent):
+            raise TypeError("audit_ledger.append must return an AuditEvent.")
+        return event
+
+    def _audit_processing_failure(
+        self,
+        *,
+        occurred_at: datetime,
+        event_type: str,
+        processing_id: str,
+        correlation_id: str,
+        subject_type: str,
+        error: Exception,
+    ) -> None:
+        try:
+            self._append_audit(
+                occurred_at=occurred_at,
+                event_type=event_type,
+                correlation_id=correlation_id,
+                subject_type=subject_type,
+                subject_id=processing_id,
+                payload={
+                    "processing_id": processing_id,
+                    "error_type": type(error).__name__,
+                },
+            )
+        except Exception as audit_error:
+            raise audit_error from error
+
+    @staticmethod
+    def _resolve_correlation_id(correlation_id: str | None) -> str:
+        if correlation_id is None:
+            return ProcessingPipeline._new_id("run-")
+        if not isinstance(correlation_id, str) or not correlation_id.strip():
+            raise ValueError("correlation_id must be a non-empty string.")
+        return correlation_id
 
     @staticmethod
     def _utc_now() -> datetime:
