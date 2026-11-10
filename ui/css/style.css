@@ -1,0 +1,178 @@
+/* GRIDGUARD AI — Enterprise SCADA Control Room Stylesheet */
+:root {
+  --bg-primary: #070b14;
+  --bg-surface: #0d1424;
+  --bg-surface-elevated: #131c31;
+  --bg-surface-glass: rgba(13, 20, 36, 0.85);
+  --border-color: rgba(51, 65, 85, 0.4);
+  --border-subtle: rgba(51, 65, 85, 0.2);
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #64748b;
+  --accent-emerald: #10b981;
+  --accent-sky: #38bdf8;
+  --accent-indigo: #818cf8;
+  --accent-amber: #f59e0b;
+  --accent-rose: #f43f5e;
+}
+
+body {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  background-color: var(--bg-primary);
+  color: var(--text-primary);
+  user-select: none;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', monospace;
+}
+
+.glass {
+  background: var(--bg-surface-glass);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--border-color);
+}
+
+.glass-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 4px 20px -2px rgba(0, 0, 0, 0.5);
+}
+
+.glass-card-elevated {
+  background: var(--bg-surface-elevated);
+  border: 1px solid rgba(71, 85, 105, 0.5);
+}
+
+/* Map viewport */
+#map {
+  height: 100%;
+  width: 100%;
+  min-height: 520px;
+  border-radius: 0.75rem;
+  z-index: 10;
+}
+
+/* Custom Scrollbars */
+.custom-scroll::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb {
+  background: #334155;
+  border-radius: 4px;
+}
+
+.custom-scroll::-webkit-scrollbar-thumb:hover {
+  background: #475569;
+}
+
+.custom-scroll::-webkit-scrollbar-track {
+  background: #0b0f19;
+}
+
+/* Single-Line Diagram Graphical Primitives */
+.sld-bus-110 {
+  height: 6px;
+  background: linear-gradient(90deg, #38bdf8, #818cf8);
+  border-radius: 3px;
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);
+}
+
+.sld-bus-30 {
+  height: 4px;
+  background: linear-gradient(90deg, #34d399, #10b981);
+  border-radius: 2px;
+  box-shadow: 0 0 8px rgba(52, 211, 153, 0.4);
+}
+
+.sld-breaker-closed {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #10b981;
+  background-color: rgba(16, 185, 129, 0.25);
+  border-radius: 2px;
+}
+
+.sld-breaker-open {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #ef4444;
+  background-color: rgba(239, 68, 68, 0.25);
+  border-radius: 2px;
+}
+
+/* Pulsing SCADA Beacon */
+.scada-beacon {
+  position: relative;
+}
+.scada-beacon::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  border-radius: 50%;
+  box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+  animation: beacon-pulse 2s infinite;
+}
+
+@keyframes beacon-pulse {
+  0% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+  }
+  70% {
+    transform: scale(1.6);
+    box-shadow: 0 0 0 8px rgba(16, 185, 129, 0);
+  }
+  100% {
+    transform: scale(0.95);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0);
+  }
+}
+
+/* Sliding Drawer Transitions */
+.drawer {
+  transition: transform 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+}
+.drawer-closed {
+  transform: translateX(100%);
+}
+.drawer-open {
+  transform: translateX(0%);
+}
+
+/* Modal Backdrop Animation */
+.modal-backdrop {
+  background-color: rgba(3, 7, 18, 0.8);
+  backdrop-filter: blur(6px);
+  transition: opacity 0.25s ease-in-out;
+}
+
+/* Interactive Button Hover Glow */
+.btn-scada-primary {
+  background: linear-gradient(135deg, #0ea5e9 0%, #0284c7 100%);
+  color: #ffffff;
+  transition: all 0.15s ease;
+  box-shadow: 0 2px 8px -1px rgba(14, 165, 233, 0.4);
+}
+.btn-scada-primary:hover {
+  background: linear-gradient(135deg, #38bdf8 0%, #0ea5e9 100%);
+  box-shadow: 0 4px 14px -1px rgba(14, 165, 233, 0.6);
+  transform: translateY(-1px);
+}
+
+.btn-scada-danger {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  color: #ffffff;
+  transition: all 0.15s ease;
+  box-shadow: 0 2px 8px -1px rgba(239, 68, 68, 0.4);
+}
+.btn-scada-danger:hover {
+  background: linear-gradient(135deg, #f87171 0%, #ef4444 100%);
+  box-shadow: 0 4px 14px -1px rgba(239, 68, 68, 0.6);
+  transform: translateY(-1px);
+}

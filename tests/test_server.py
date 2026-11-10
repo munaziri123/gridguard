@@ -93,6 +93,76 @@ def test_api_audit_endpoint(server_instance):
         assert "event_hash" in data["events"][0]
 
 
+def test_api_assets_endpoint(server_instance):
+    url = f"{server_instance}/api/assets"
+    with urllib.request.urlopen(url) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+
+        assert "assets" in data
+        assert data["total"] > 15
+        # Ensure diverse asset types exist
+        kinds = {a["kind"] for a in data["assets"]}
+        assert "substation" in kinds
+        assert "transmission_line" in kinds
+        assert "transformer" in kinds
+        assert "breaker" in kinds
+        assert "feeder" in kinds
+        assert "renewable_generator" in kinds
+
+
+def test_api_substation_endpoint(server_instance):
+    url = f"{server_instance}/api/substation?id=sub-birembo"
+    with urllib.request.urlopen(url) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+
+        assert data["substation"]["id"] == "sub-birembo"
+        assert len(data["buses"]) >= 2
+        assert len(data["transformers"]) >= 1
+        assert len(data["circuit_breakers"]) >= 1
+        assert len(data["feeders"]) >= 1
+        assert "telemetry" in data
+
+
+def test_api_contingency_endpoint(server_instance):
+    url = f"{server_instance}/api/contingency/simulate?trip_asset=line-karongi-mont-kigali-1"
+    with urllib.request.urlopen(url) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+
+        assert data["contingency_type"] == "N-1 Branch Outage"
+        assert data["tripped_asset"] == "line-karongi-mont-kigali-1"
+        assert "islands_count" in data
+        assert "overloaded_circuits" in data
+        assert "advisory" in data
+
+
+def test_api_audit_verify_endpoint(server_instance):
+    url = f"{server_instance}/api/audit/verify"
+    with urllib.request.urlopen(url) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+
+        assert data["verified"] is True
+        assert data["algorithm"] == "SHA-256"
+        assert data["status"] == "TAMPER_FREE"
+
+
+def test_api_alarm_ack_endpoint(server_instance):
+    url = f"{server_instance}/api/alarms/ack"
+    payload = json.dumps(
+        {"event_id": "alm-001", "operator_id": "dispatcher-test-01", "note": "Acknowledge test"}
+    ).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+
+        assert data["status"] == "ACKNOWLEDGED"
+        assert data["audit_recorded"] is True
+
+
 def test_static_html_serving(server_instance):
     url = f"{server_instance}/index.html"
     with urllib.request.urlopen(url) as response:
@@ -101,3 +171,27 @@ def test_static_html_serving(server_instance):
         assert "GRIDGUARD AI" in content
         assert "Rwanda High-Voltage Electrical Topology Map" in content
         assert "leaflet.js" in content
+
+
+def test_static_assets_serving(server_instance):
+    static_files = [
+        "/css/style.css",
+        "/js/app.js",
+        "/js/api.js",
+        "/js/components/header.js",
+        "/js/components/nav.js",
+        "/js/components/overview.js",
+        "/js/components/chart.js",
+        "/js/components/map.js",
+        "/js/components/substation_drawer.js",
+        "/js/components/asset_explorer.js",
+        "/js/components/alarms.js",
+        "/js/components/audit.js",
+        "/js/components/contingency.js",
+    ]
+    for path in static_files:
+        url = f"{server_instance}{path}"
+        with urllib.request.urlopen(url) as response:
+            assert response.status == 200
+            content = response.read().decode("utf-8")
+            assert len(content) > 50
