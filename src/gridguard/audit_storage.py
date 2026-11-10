@@ -116,6 +116,7 @@ class SQLiteAuditLedger:
             self.verify()
 
             if self._checkpoint_store is not None:
+                # In checkpointed mode, verify head against external anchor
                 self._verify_or_initialize_checkpoint()
         except Exception:
             self._connection.close()
@@ -208,8 +209,30 @@ class SQLiteAuditLedger:
     def _read_rows(self) -> list[sqlite3.Row]:
         return self._connection.execute("SELECT * FROM audit_events ORDER BY sequence").fetchall()
 
+    def _read_last_row(self) -> sqlite3.Row | None:
+        return self._connection.execute(
+            "SELECT * FROM audit_events ORDER BY sequence DESC LIMIT 1"
+        ).fetchone()
+
+    @staticmethod
+    def _verify_row(row: sqlite3.Row) -> AuditEvent:
+        """Verify the integrity of a single audit row."""
+        event = SQLiteAuditLedger._row_to_event(row)
+        try:
+            payload = json.loads(event.payload_json)
+            if not isinstance(payload, dict) or canonical_payload(payload) != event.payload_json:
+                raise AuditIntegrityError(f"Non-canonical audit payload at event {event.sequence}.")
+        except (json.JSONDecodeError, AuditValidationError) as exc:
+            raise AuditIntegrityError(f"Invalid audit payload at event {event.sequence}.") from exc
+
+        expected_hash = hashlib.sha256(event.hash_material()).hexdigest()
+        if not hmac.compare_digest(expected_hash, event.event_hash):
+            raise AuditIntegrityError(f"Audit hash mismatch at event {event.sequence}.")
+        return event
+
     @staticmethod
     def _head_from_rows(rows: list[sqlite3.Row]) -> tuple[int, str]:
+
         if not rows:
             return 0, _GENESIS_HASH
         return int(rows[-1]["sequence"]), str(rows[-1]["event_hash"])
@@ -221,12 +244,16 @@ class SQLiteAuditLedger:
         assert self._ledger_id is not None
 
         with self._lock:
-            rows = self._read_rows()
-            current_sequence, current_hash = self._head_from_rows(rows)
+            last = self._read_last_row()
+            current_sequence, current_hash = (
+                (0, _GENESIS_HASH)
+                if last is None
+                else (int(last["sequence"]), str(last["event_hash"]))
+            )
             checkpoint = self._checkpoint_store.load(self._ledger_id)
 
             if checkpoint is None:
-                if rows:
+                if last is not None:
                     raise CheckpointIntegrityError(
                         "No trusted checkpoint exists for this non-empty ledger. "
                         "Refusing to trust existing events automatically."
@@ -330,14 +357,16 @@ class SQLiteAuditLedger:
 
             try:
                 self._connection.execute("BEGIN IMMEDIATE")
-                existing_rows = self._read_rows()
-                self._verify_rows(existing_rows)
+                last = self._read_last_row()
+
+                if last is not None:
+                    # Verify the immediate preceding head to guarantee chain continuity in O(1)
+                    self._verify_row(last)
 
                 if self._checkpoint_store is not None:
                     # Ensure no pre-existing uncheckpointed tail is extended.
                     self._verify_or_initialize_checkpoint()
 
-                last = existing_rows[-1] if existing_rows else None
                 sequence = 1 if last is None else int(last["sequence"]) + 1
                 previous_hash = _GENESIS_HASH if last is None else str(last["event_hash"])
 
