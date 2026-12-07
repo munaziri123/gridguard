@@ -34,8 +34,9 @@ export class OverviewComponent {
     if (!overviewData) return;
 
     // 1. Generation Fuel Mix
-    if (this.genMixContainer && overviewData.generation_mix) {
-      this.genMixContainer.innerHTML = overviewData.generation_mix.map(item => `
+    if (this.genMixContainer && Array.isArray(overviewData.generation_mix)) {
+      this.genMixContainer.innerHTML = overviewData.generation_mix.length
+        ? overviewData.generation_mix.map(item => `
         <div class="space-y-1.5">
           <div class="flex items-center justify-between text-xs">
             <span class="flex items-center gap-2 text-slate-300 font-medium">
@@ -51,12 +52,14 @@ export class OverviewComponent {
             <div class="h-full rounded-full transition-all duration-500" style="width: ${item.pct}%; background-color: ${item.color}"></div>
           </div>
         </div>
-      `).join('');
+      `).join('')
+        : '<div class="p-3 text-xs text-slate-400 bg-slate-900/60 rounded-lg border border-slate-800">Generation fuel mix telemetry not available in current dataset.</div>';
     }
 
     // 2. Regional Dispatch Table
-    if (this.regionalTableBody && overviewData.regional_dispatch) {
-      this.regionalTableBody.innerHTML = overviewData.regional_dispatch.map(reg => `
+    if (this.regionalTableBody && Array.isArray(overviewData.regional_dispatch)) {
+      this.regionalTableBody.innerHTML = overviewData.regional_dispatch.length
+        ? overviewData.regional_dispatch.map(reg => `
         <tr class="hover:bg-slate-800/40 transition">
           <td class="p-3 font-semibold text-slate-200">${reg.region}</td>
           <td class="p-3 mono font-bold text-sky-400">${reg.load_mw.toFixed(1)} MW</td>
@@ -67,7 +70,8 @@ export class OverviewComponent {
             </span>
           </td>
         </tr>
-      `).join('');
+      `).join('')
+        : '<tr><td colspan="4" class="p-3 text-xs text-slate-400 text-center">Regional feeder telemetry not available in current dataset.</td></tr>';
     }
 
     // 3. Regional Interties Flow

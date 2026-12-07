@@ -137,7 +137,7 @@ def test_generate_rwanda_diurnal_dataset_and_scada_loader(tmp_path):
     )
 
     assert csv_file.is_file()
-    assert manifest.origin == DataOrigin.PUBLIC_BENCHMARK
+    assert manifest.origin == DataOrigin.CALIBRATED_SIMULATION
     assert manifest.record_count == 7200  # 1440 min * 5 signals
     assert not manifest.is_real_utility
     assert manifest.sha256_hash == calculate_sha256(csv_file)
@@ -145,6 +145,7 @@ def test_generate_rwanda_diurnal_dataset_and_scada_loader(tmp_path):
     # Ingest using SCADALoader
     records = SCADALoader.load_csv(csv_file)
     assert len(records) == 7200
+    assert all(r.source_id == "sim-calibrated-diurnal-benchmark" for r in records)
 
     # Test DataQualityAuditor reporting
     report = DataQualityAuditor.audit_dataset(records, dataset_name="Rwanda 1-Day Benchmark Audit")

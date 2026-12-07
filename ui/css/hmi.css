@@ -1,0 +1,85 @@
+/* GRIDGUARD HMI layer. Load AFTER style.css.
+ * Principles (ISA-101 / ISA-18.2): colour carries meaning only for abnormal
+ * states and data-trust warnings; numbers align; nothing relies on colour alone;
+ * motion respects user preference. */
+
+:root {
+  /* Alarm priority palette (ISA-18.2 aligned). Use ONLY for abnormal states. */
+  --hmi-critical: #ff3b30;
+  --hmi-high: #ff8c00;
+  --hmi-medium: #ffd60a;
+  --hmi-low: #38bdf8;
+  --hmi-suppressed: #9370db;
+
+  /* Data-trust palette: distinguishes real, simulated, and unknown data. */
+  --hmi-origin-real: #2f9e6e;
+  --hmi-origin-sim: #e6a100;
+  --hmi-origin-unknown: #d64545;
+
+  --hmi-banner-height: 28px;
+}
+
+/* Numbers must not jitter as values change. */
+.mono,
+[id^="metric-"],
+table td,
+table th {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Visible keyboard focus everywhere (control rooms are keyboard-driven). */
+:focus-visible {
+  outline: 2px solid var(--hmi-low);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Persistent data-origin banner. Always visible; never dismissible. */
+#gg-origin-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 9999;
+  height: var(--hmi-banner-height);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 0 12px;
+  font: 600 11px/1 "Inter", system-ui, sans-serif;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #0b0f19;
+  background: var(--hmi-origin-unknown);
+}
+
+#gg-origin-banner[data-origin="real_utility"] {
+  background: var(--hmi-origin-real);
+}
+
+#gg-origin-banner[data-origin="calibrated_simulation"],
+#gg-origin-banner[data-origin="synthetic"],
+#gg-origin-banner[data-origin="public_benchmark"] {
+  background: var(--hmi-origin-sim);
+}
+
+#gg-origin-banner .gg-origin-tag {
+  padding: 2px 6px;
+  border: 1px solid currentColor;
+  border-radius: 3px;
+}
+
+/* Reserve space so the fixed banner never covers the console. */
+body.gg-has-banner {
+  padding-top: var(--hmi-banner-height);
+}

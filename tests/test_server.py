@@ -32,6 +32,9 @@ def test_api_overview_endpoint(server_instance):
         assert response.status == 200
         data = json.loads(response.read().decode("utf-8"))
 
+        assert data["data_origin"] == "calibrated_simulation"
+        assert data["is_real_utility"] is False
+        assert data["generation_mix"] == []
         assert "system_demand_mw" in data
         assert data["peak_demand_mw"] == 233.74
         assert data["base_demand_mw"] == 195.60
@@ -131,11 +134,42 @@ def test_api_contingency_endpoint(server_instance):
         assert response.status == 200
         data = json.loads(response.read().decode("utf-8"))
 
-        assert data["contingency_type"] == "N-1 Branch Outage"
+        assert data["contingency_type"] == "N-1 Branch Outage (AC Power Flow)"
         assert data["tripped_asset"] == "line-karongi-mont-kigali-1"
+        assert data["powerflow_solved"] is True
+        assert data["max_line_loading_pct"] > 0.0
+        assert data["frequency_impact_hz"] is None
         assert "islands_count" in data
         assert "overloaded_circuits" in data
         assert "advisory" in data
+
+
+def test_api_telemetry_ingest_endpoint(server_instance):
+    url = f"{server_instance}/api/telemetry/ingest"
+    payload = json.dumps(
+        {
+            "measurement_id": "m-live-test-001",
+            "asset": {
+                "asset_id": "sub-birembo",
+                "asset_type": "substation",
+                "network_id": "rwanda-national-grid",
+            },
+            "signal_id": "active_power",
+            "value": 210.5,
+            "unit": "MW",
+            "event_time": "2026-11-10T12:00:00Z",
+            "ingested_at": "2026-11-10T12:00:01Z",
+            "source_id": "test-feeder-meter",
+            "quality": "valid",
+            "trust": "trusted",
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+        assert data["status"] in ("accepted", "accepted_with_findings")
+        assert "audit_event_id" in data
 
 
 def test_api_audit_verify_endpoint(server_instance):

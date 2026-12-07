@@ -96,7 +96,7 @@ def generate_rwanda_diurnal_dataset(
                     "unit": "MW",
                     "event_time": t.isoformat(),
                     "ingested_at": (t + timedelta(seconds=1)).isoformat(),
-                    "source_id": "reg-eucl-scada-archive",
+                    "source_id": "sim-calibrated-diurnal-benchmark",
                     "quality": "valid",
                     "quality_reason": "",
                 }
@@ -115,7 +115,7 @@ def generate_rwanda_diurnal_dataset(
                     "unit": "Hz",
                     "event_time": t.isoformat(),
                     "ingested_at": (t + timedelta(seconds=1)).isoformat(),
-                    "source_id": "reg-eucl-scada-archive",
+                    "source_id": "sim-calibrated-diurnal-benchmark",
                     "quality": "valid",
                     "quality_reason": "",
                 }
@@ -135,7 +135,7 @@ def generate_rwanda_diurnal_dataset(
                     "unit": "kV",
                     "event_time": t.isoformat(),
                     "ingested_at": (t + timedelta(seconds=1)).isoformat(),
-                    "source_id": "reg-eucl-scada-archive",
+                    "source_id": "sim-calibrated-diurnal-benchmark",
                     "quality": "valid",
                     "quality_reason": "",
                 }
@@ -155,7 +155,7 @@ def generate_rwanda_diurnal_dataset(
                     "unit": "MW",
                     "event_time": t.isoformat(),
                     "ingested_at": (t + timedelta(seconds=1)).isoformat(),
-                    "source_id": "reg-eucl-scada-archive",
+                    "source_id": "sim-calibrated-diurnal-benchmark",
                     "quality": "valid",
                     "quality_reason": "",
                 }
@@ -178,7 +178,7 @@ def generate_rwanda_diurnal_dataset(
                     "unit": "MW",
                     "event_time": t.isoformat(),
                     "ingested_at": (t + timedelta(seconds=1)).isoformat(),
-                    "source_id": "reg-eucl-scada-archive",
+                    "source_id": "sim-calibrated-diurnal-benchmark",
                     "quality": "valid",
                     "quality_reason": "",
                 }
@@ -189,7 +189,7 @@ def generate_rwanda_diurnal_dataset(
     manifest = DatasetManifest(
         dataset_id=f"rwanda-benchmark-{date_str}-{days}d",
         name=f"Rwanda National Grid {days}-Day Calibrated Benchmark ({date_str})",
-        origin=DataOrigin.PUBLIC_BENCHMARK,
+        origin=DataOrigin.CALIBRATED_SIMULATION,
         confidentiality=ConfidentialityLevel.PUBLIC,
         is_real_utility=False,
         sha256_hash=file_hash,
@@ -203,7 +203,9 @@ def generate_rwanda_diurnal_dataset(
             "across Rwanda's major grid assets (Birembo, Jabana, KivuWatt, Rwamagana). "
             "Calibrated to official RURA/EUCL peak demand 233.74 MW, base load 195.60 MW."
         ),
-        source_organization="RURA / REG EUCL Published Statistical Benchmark",
+        source_organization=(
+            "GridGuard AI Calibrated Simulation (parameters from published RURA/EUCL figures)"
+        ),
     )
 
     return csv_file, manifest

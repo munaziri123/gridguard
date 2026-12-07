@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import mimetypes
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -36,9 +36,13 @@ from gridguard.assets import (
 )
 from gridguard.audit_storage import SQLiteAuditLedger
 from gridguard.contracts import EventLifecycle, EventRecord, EventSeverity
-from gridguard.correlation import correlate_events
+from gridguard.dataset.provenance import DataOrigin
 from gridguard.dataset.sample_data import generate_rwanda_diurnal_dataset
 from gridguard.dataset.scada_loader import SCADALoader
+from gridguard.ingestion import TelemetryIngestionBoundary
+from gridguard.physics import solve_topology_contingency
+from gridguard.pipeline import ProcessingPipeline
+from gridguard.quality import MeasurementQualityPolicy, QualityPolicyConfig
 from gridguard.topology import NetworkGraph, TopologySnapshot
 
 STATIC_DIR = Path(__file__).parent.parent.parent / "ui"
@@ -624,8 +628,20 @@ def initialize_rwanda_grid_environment(db_path: Path) -> dict:
     )
     graph = NetworkGraph(snapshot)
 
-    # 6. Audit Ledger
+    # 6. Audit Ledger & Processing Pipeline
     ledger = SQLiteAuditLedger(db_path)
+    quality_policy = MeasurementQualityPolicy(
+        QualityPolicyConfig(
+            max_event_age=timedelta(hours=24),
+            max_ingestion_delay=timedelta(minutes=5),
+        )
+    )
+    ingestion_boundary = TelemetryIngestionBoundary(quality_policy=quality_policy)
+    pipeline = ProcessingPipeline(
+        ingestion_boundary=ingestion_boundary,
+        audit_ledger=ledger,
+        actor_id="gridguard-server",
+    )
 
     # 7. Pre-generate and load sample calibrated telemetry
     csv_file, manifest = generate_rwanda_diurnal_dataset(
@@ -692,7 +708,12 @@ def initialize_rwanda_grid_environment(db_path: Path) -> dict:
             description="Voltage dipped to 104.2 kV during Birembo feeder load transfer.",
         ),
     ]
-    correlation_result = correlate_events(sample_events)
+    event_result = pipeline.process_events(
+        sample_events,
+        completed_at=now,
+        correlation_id="init-alarms",
+    )
+    correlation_result = event_result.correlation
 
     return {
         "registry": registry,
@@ -706,6 +727,8 @@ def initialize_rwanda_grid_environment(db_path: Path) -> dict:
         "snapshot": snapshot,
         "graph": graph,
         "ledger": ledger,
+        "pipeline": pipeline,
+        "manifest": manifest,
         "telemetry": scada_records,
         "correlation": correlation_result,
     }
@@ -823,6 +846,22 @@ class GridGuardRequestHandler(BaseHTTPRequestHandler):
             trip_asset = body.get("trip_asset", "line-karongi-mont-kigali-1")
             self.handle_contingency_simulation(trip_asset)
 
+        elif path == "/api/telemetry/ingest":
+            pipeline = self.grid_env["pipeline"]
+            result = pipeline.process_telemetry(
+                body,
+                received_at=datetime.now(UTC),
+            )
+            self.send_json(
+                {
+                    "processing_id": result.processing_id,
+                    "correlation_id": result.correlation_id,
+                    "status": result.status.value,
+                    "audit_event_id": result.audit_event.event_id,
+                },
+                status=200 if result.status.value != "rejected" else 422,
+            )
+
         else:
             self.send_json({"error": "Unknown POST API endpoint"}, status=404)
 
@@ -851,32 +890,46 @@ class GridGuardRequestHandler(BaseHTTPRequestHandler):
         is_connected = sim_graph.is_fully_connected()
         islands = sim_graph.connected_components()
 
-        # Physical flow shift approximation based on line impedance
-        overloaded = []
-        if trip_asset == "line-karongi-mont-kigali-1":
-            overloaded.append(
-                {
-                    "line_id": "line-jabana-mont-kigali-1",
-                    "name": "110kV Jabana - Mont Kigali Ring Link",
-                    "loading_pct": 84.6,
-                    "status": "WARNING_HIGH_LOAD",
-                    "thermal_headroom_mva": 13.1,
-                }
+        # Solve real AC power flow using pandapower
+        generators = self.grid_env.get("generators", [])
+        telemetry = self.grid_env.get("telemetry", [])
+        p_recs = [
+            r
+            for r in telemetry
+            if r.signal_id == "active_power"
+            and r.asset.asset_id == "sub-birembo"
+            and r.value is not None
+        ]
+        demand_mw = float(p_recs[-1].value) if p_recs else 214.5
+        pf_result, highlighted = solve_topology_contingency(
+            self.grid_env["snapshot"],
+            generators,
+            tripped_asset_id=trip_asset,
+            total_demand_mw=demand_mw,
+        )
+
+        if not is_connected:
+            advisory = (
+                f"DECISION SUPPORT ADVISORY: N-1 outage splits the network into "
+                f"{len(islands)} topological island(s). Automatic switching strictly prohibited."
             )
-        elif trip_asset == "line-birembo-jabana-1":
-            overloaded.append(
-                {
-                    "line_id": "line-mont-kigali-birembo-1",
-                    "name": "110kV Mont Kigali - Birembo Ring Closure",
-                    "loading_pct": 79.2,
-                    "status": "NORMAL_STABLE",
-                    "thermal_headroom_mva": 17.7,
-                }
+        elif not pf_result.converged:
+            advisory = (
+                "DECISION SUPPORT ADVISORY: AC power flow did not converge under N-1 outage. "
+                "Possible voltage collapse or islanded load imbalance."
+            )
+        else:
+            advisory = (
+                f"DECISION SUPPORT ADVISORY: AC power flow converged. "
+                f"Max branch loading: {pf_result.max_line_loading_pct:.1f}%, "
+                f"Min bus voltage: {pf_result.min_bus_voltage_pu:.3f} pu, "
+                f"Technical loss: {pf_result.total_technical_loss_mw:.2f} MW. "
+                "Automatic switching strictly prohibited by GridGuard safety policies."
             )
 
         self.send_json(
             {
-                "contingency_type": "N-1 Branch Outage",
+                "contingency_type": "N-1 Branch Outage (AC Power Flow)",
                 "tripped_asset": trip_asset,
                 "asset_name": (
                     tripped_line.name
@@ -886,13 +939,13 @@ class GridGuardRequestHandler(BaseHTTPRequestHandler):
                 "grid_remains_synchronous": is_connected,
                 "islands_count": len(islands),
                 "islands": [list(isl) for isl in islands],
-                "overloaded_circuits": overloaded,
-                "frequency_impact_hz": -0.015 if tripped_gen else -0.003,
-                "advisory": (
-                    "DECISION SUPPORT ADVISORY: Grid remains synchronous with N-1 contingency. "
-                    "Dispatch spinning reserve at Jabana Thermal to maintain N-1 security margin. "
-                    "Automatic switching strictly prohibited by GridGuard safety policies."
-                ),
+                "overloaded_circuits": highlighted,
+                "powerflow_solved": pf_result.converged,
+                "total_technical_loss_mw": pf_result.total_technical_loss_mw,
+                "min_bus_voltage_pu": pf_result.min_bus_voltage_pu,
+                "max_line_loading_pct": pf_result.max_line_loading_pct,
+                "frequency_impact_hz": None,
+                "advisory": advisory,
             }
         )
 
@@ -901,85 +954,44 @@ class GridGuardRequestHandler(BaseHTTPRequestHandler):
 
         if path == "/api/overview":
             telemetry = self.grid_env["telemetry"]
-            active_power = 214.5
-            freq = 50.012
-            voltage = 110.1
+            manifest = self.grid_env.get("manifest")
+            data_origin = manifest.origin.value if manifest else "undeclared"
 
-            p_recs = [r for r in telemetry if r.signal_id == "active_power"]
-            if p_recs:
-                active_power = p_recs[-1].value
-            f_recs = [r for r in telemetry if r.signal_id == "frequency"]
-            if f_recs:
-                freq = f_recs[-1].value
+            p_recs = [
+                r
+                for r in telemetry
+                if r.signal_id == "active_power"
+                and r.asset.asset_id == "sub-birembo"
+                and r.value is not None
+            ]
+            f_recs = [r for r in telemetry if r.signal_id == "frequency" and r.value is not None]
+            v_recs = [r for r in telemetry if r.signal_id == "voltage" and r.value is not None]
+
+            active_power = p_recs[-1].value if p_recs else None
+            peak_demand = max((r.value for r in p_recs if r.value is not None), default=None)
+            base_demand = min((r.value for r in p_recs if r.value is not None), default=None)
+            freq = f_recs[-1].value if f_recs else None
+            voltage = v_recs[-1].value if v_recs else None
 
             self.send_json(
                 {
+                    "data_origin": data_origin,
+                    "is_real_utility": manifest.is_real_utility if manifest else False,
                     "system_demand_mw": active_power,
-                    "peak_demand_mw": 233.74,
-                    "base_demand_mw": 195.60,
+                    "peak_demand_mw": peak_demand,
+                    "base_demand_mw": base_demand,
                     "frequency_hz": freq,
                     "average_voltage_kv": voltage,
                     "substation_count": len(self.grid_env["substations"]),
                     "transmission_line_count": len(self.grid_env["lines"]),
-                    "grid_status": "NORMAL_STABLE",
+                    "grid_status": "SIMULATION_ONLY" if data_origin != "real_utility" else "NORMAL",
                     "national_control_center": "Kigali National Dispatch Center (EUCL)",
-                    "spinning_reserve_mw": 48.2,
-                    "reserve_margin_pct": 22.5,
-                    "rocof_hz_per_sec": 0.002,
-                    "system_inertia_h": 4.12,
-                    "generation_mix": [
-                        {"fuel": "Hydro Generation", "mw": 115.4, "pct": 53.8, "color": "#38bdf8"},
-                        {
-                            "fuel": "Lake Methane Gas (KivuWatt)",
-                            "mw": 48.6,
-                            "pct": 22.7,
-                            "color": "#34d399",
-                        },
-                        {
-                            "fuel": "Thermal / Peat (Jabana & Gisagara)",
-                            "mw": 26.2,
-                            "pct": 12.2,
-                            "color": "#fbbf24",
-                        },
-                        {
-                            "fuel": "Solar PV (Rwamagana & Nasho)",
-                            "mw": 11.8,
-                            "pct": 5.5,
-                            "color": "#f472b6",
-                        },
-                        {
-                            "fuel": "Regional Interties (Imports)",
-                            "mw": 12.5,
-                            "pct": 5.8,
-                            "color": "#a78bfa",
-                        },
-                    ],
-                    "regional_dispatch": [
-                        {
-                            "region": "Kigali Metropolitan",
-                            "load_mw": 118.2,
-                            "voltage_kv": 110.2,
-                            "status": "STABLE",
-                        },
-                        {
-                            "region": "Western (Lake Kivu Evacuation)",
-                            "load_mw": 32.4,
-                            "voltage_kv": 110.0,
-                            "status": "STABLE",
-                        },
-                        {
-                            "region": "Northern Hydro Interties",
-                            "load_mw": 28.6,
-                            "voltage_kv": 110.3,
-                            "status": "STABLE",
-                        },
-                        {
-                            "region": "Eastern Agricultural & Solar",
-                            "load_mw": 35.3,
-                            "voltage_kv": 109.8,
-                            "status": "STABLE",
-                        },
-                    ],
+                    "spinning_reserve_mw": None,
+                    "reserve_margin_pct": None,
+                    "rocof_hz_per_sec": None,
+                    "system_inertia_h": None,
+                    "generation_mix": [],
+                    "regional_dispatch": [],
                 }
             )
 
@@ -1142,15 +1154,23 @@ class GridGuardRequestHandler(BaseHTTPRequestHandler):
                 }
                 for e in ledger.events[-30:]
             ]
+            manifest = self.grid_env.get("manifest")
+            origin = manifest.origin if manifest else None
             self.send_json(
                 {
                     "total_events": len(ledger.events),
                     "chain_verified": ledger.verify(),
                     "events": events_data,
                     "provenance_stats": {
-                        "real_utility_pct": 0.0,
-                        "public_benchmark_pct": 100.0,
-                        "calibrated_synthetic_pct": 0.0,
+                        "real_utility_pct": 100.0 if origin == DataOrigin.REAL_UTILITY else 0.0,
+                        "public_benchmark_pct": (
+                            100.0 if origin == DataOrigin.PUBLIC_BENCHMARK else 0.0
+                        ),
+                        "calibrated_synthetic_pct": (
+                            100.0
+                            if origin in (DataOrigin.CALIBRATED_SIMULATION, DataOrigin.SYNTHETIC)
+                            else 0.0
+                        ),
                     },
                 }
             )

@@ -100,7 +100,7 @@ export class ContingencyModalComponent {
             </div>
             <div class="p-2.5 rounded bg-slate-950 border border-slate-800/80">
               <span class="text-slate-400 block text-[10px]">Estimated Frequency Dev</span>
-              <span class="text-amber-400 font-bold text-base">${res.frequency_impact_hz} Hz</span>
+              <span class="text-amber-400 font-bold text-base">${res.frequency_impact_hz !== null && res.frequency_impact_hz !== undefined ? `${res.frequency_impact_hz} Hz` : 'N/A (AC solver pending)'}</span>
             </div>
           </div>
         </div>
