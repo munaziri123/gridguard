@@ -26,6 +26,7 @@ import numpy as np
 import pandapower as pp
 import pandapower.networks as pn
 from pydantic import Field, StrictBool, StrictFloat, StrictInt, model_validator
+from tqdm.auto import tqdm
 
 from gridguard.contracts import ContractModel
 from gridguard.dataset.provenance import (
@@ -141,6 +142,7 @@ def generate_ieee33_ntl_dataset(
     *,
     config: NTLDatasetConfig | None = None,
     external_profiles_csv: str | Path | None = None,
+    show_progress: bool = False,
 ) -> tuple[Path, Path, DatasetManifest]:
     """Generate a Kirchhoff-verified IEEE 33-bus NTL dataset and provenance manifest.
 
@@ -178,9 +180,14 @@ def generate_ieee33_ntl_dataset(
     ntl_count = 0
     t_start = datetime.now(UTC)
 
+    net = pn.case33bw()
     with open(data_path, mode="w", encoding="utf-8") as f:
-        for idx in range(cfg.num_scenarios):
-            net = pn.case33bw()
+        iterator = tqdm(
+            range(cfg.num_scenarios),
+            disable=not show_progress,
+            desc="Solving IEEE-33 AC power flow",
+        )
+        for idx in iterator:
             hour = float((idx * 0.25) % 24.0)  # 15-minute sequential progression
             day_idx = (idx // 96) % 7
             is_weekend = day_idx >= 5
@@ -261,7 +268,7 @@ def generate_ieee33_ntl_dataset(
             net.load["q_mvar"] = physical_q
 
             try:
-                pp.runpp(net, algorithm="nr")
+                pp.runpp(net, algorithm="nr", init="flat")
             except pp.LoadflowNotConverged:
                 continue
 
