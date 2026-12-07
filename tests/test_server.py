@@ -229,3 +229,82 @@ def test_static_assets_serving(server_instance):
             assert response.status == 200
             content = response.read().decode("utf-8")
             assert len(content) > 50
+
+
+def test_api_distribution_prepaid_ntl_endpoint(server_instance):
+    url = f"{server_instance}/api/distribution/prepaid-ntl"
+    payload = json.dumps(
+        {
+            "reading": {
+                "transformer_id": "tx-kigali-09",
+                "window_start": "2026-11-01T00:00:00Z",
+                "window_end": "2026-11-15T00:00:00Z",
+                "energy_sent_kwh": 320.0,
+                "technical_loss_kwh": 15.0,
+            },
+            "purchases": [
+                {
+                    "purchase_id": "p-1",
+                    "customer_id": "cust-01",
+                    "transformer_id": "tx-kigali-09",
+                    "purchased_at": "2026-11-01T00:00:00Z",
+                    "kwh": 140.0,
+                },
+                {
+                    "purchase_id": "p-2",
+                    "customer_id": "cust-01",
+                    "transformer_id": "tx-kigali-09",
+                    "purchased_at": "2026-11-15T00:00:00Z",
+                    "kwh": 140.0,
+                },
+            ],
+            "tariff_usd_per_kwh": 0.20,
+            "inspection_cost_usd": 20.0,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+        assert data["transformer_id"] == "tx-kigali-09"
+        assert data["unexplained_ntl_kwh"] > 100.0
+        assert data["dispatch_recommended"] is True
+
+
+def test_api_distribution_transformer_health_endpoint(server_instance):
+    url = f"{server_instance}/api/distribution/transformer-health"
+    payload = json.dumps(
+        {
+            "params": {"transformer_id": "tx-kigali-09", "rated_kva": 315.0},
+            "load_pu_series": [1.3] * 24,
+            "ambient_temp_c_series": [27.0] * 24,
+            "step_hours": 0.5,
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+        assert data["transformer_id"] == "tx-kigali-09"
+        assert data["burnout_risk"] is True
+        assert data["peak_hotspot_c"] > 110.0
+
+
+def test_api_distribution_topology_audit_endpoint(server_instance):
+    url = f"{server_instance}/api/distribution/topology-audit"
+    f_a = [1.00, 0.99, 1.01, 0.98, 1.02, 0.97, 1.03, 0.96]
+    f_b = [1.00, 1.02, 0.98, 1.03, 0.97, 1.04, 0.96, 1.05]
+    payload = json.dumps(
+        {
+            "feeder_voltage_series": {"f-a": f_a, "f-b": f_b},
+            "bus_voltage_series": {"b-1": f_a, "b-2": f_b},
+            "gis_assignments": {"b-1": "f-a", "b-2": "f-a"},
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as response:
+        assert response.status == 200
+        data = json.loads(response.read().decode("utf-8"))
+        assert data["mismatch_count"] == 1
+        assert data["mismatches"][0]["bus_id"] == "b-2"
+        assert data["mismatches"][0]["inferred_feeder_id"] == "f-b"

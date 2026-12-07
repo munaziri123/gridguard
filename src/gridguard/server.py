@@ -20,6 +20,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from pydantic import ValidationError
+
 from gridguard.assets import (
     AssetKind,
     AssetRegistry,
@@ -40,7 +42,15 @@ from gridguard.dataset.provenance import DataOrigin
 from gridguard.dataset.sample_data import generate_rwanda_diurnal_dataset
 from gridguard.dataset.scada_loader import SCADALoader
 from gridguard.ingestion import TelemetryIngestionBoundary
-from gridguard.physics import solve_topology_contingency
+from gridguard.physics import (
+    PrepaidPurchaseEvent,
+    TransformerEnergyReading,
+    TransformerThermalParams,
+    assess_transformer_prepaid_ntl,
+    detect_topology_mismatches,
+    simulate_transformer_thermal_aging,
+    solve_topology_contingency,
+)
 from gridguard.pipeline import ProcessingPipeline
 from gridguard.quality import MeasurementQualityPolicy, QualityPolicyConfig
 from gridguard.topology import NetworkGraph, TopologySnapshot
@@ -861,6 +871,92 @@ class GridGuardRequestHandler(BaseHTTPRequestHandler):
                 },
                 status=200 if result.status.value != "rejected" else 422,
             )
+
+        elif path == "/api/distribution/prepaid-ntl":
+            try:
+                reading = TransformerEnergyReading.model_validate(body.get("reading", {}))
+                purchases = [
+                    PrepaidPurchaseEvent.model_validate(item) for item in body.get("purchases", [])
+                ]
+                result = assess_transformer_prepaid_ntl(
+                    reading,
+                    purchases,
+                    tariff_usd_per_kwh=float(body.get("tariff_usd_per_kwh", 0.20)),
+                    inspection_cost_usd=float(body.get("inspection_cost_usd", 45.0)),
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                self.send_json({"error": str(exc)}, status=422)
+                return
+
+            ledger.append(
+                occurred_at=datetime.now(UTC),
+                event_type="distribution.prepaid_ntl.assessed",
+                actor_id="gridguard-server",
+                correlation_id=reading.transformer_id,
+                subject_type="transformer",
+                subject_id=reading.transformer_id,
+                payload={
+                    "unexplained_ntl_kwh": result.unexplained_ntl_kwh,
+                    "ntl_pct": result.ntl_pct,
+                    "dispatch_recommended": result.dispatch_recommended,
+                    "net_recovery_usd": result.net_recovery_usd,
+                },
+            )
+            self.send_json(result.model_dump(mode="json"))
+
+        elif path == "/api/distribution/transformer-health":
+            try:
+                params = TransformerThermalParams.model_validate(body.get("params", {}))
+                state = simulate_transformer_thermal_aging(
+                    params,
+                    load_pu_series=body.get("load_pu_series", []),
+                    ambient_temp_c_series=body.get("ambient_temp_c_series", []),
+                    step_hours=float(body.get("step_hours", 0.25)),
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                self.send_json({"error": str(exc)}, status=422)
+                return
+
+            ledger.append(
+                occurred_at=datetime.now(UTC),
+                event_type="distribution.transformer_thermal.assessed",
+                actor_id="gridguard-server",
+                correlation_id=params.transformer_id,
+                subject_type="transformer",
+                subject_id=params.transformer_id,
+                payload={
+                    "peak_hotspot_c": state.peak_hotspot_c,
+                    "burnout_risk": state.burnout_risk,
+                    "risk_level": state.risk_level,
+                },
+            )
+            self.send_json(state.model_dump(mode="json"))
+
+        elif path == "/api/distribution/topology-audit":
+            try:
+                audit_res = detect_topology_mismatches(
+                    feeder_voltage_series=body.get("feeder_voltage_series", {}),
+                    bus_voltage_series=body.get("bus_voltage_series", {}),
+                    gis_assignments=body.get("gis_assignments", {}),
+                )
+            except (ValidationError, ValueError, TypeError) as exc:
+                self.send_json({"error": str(exc)}, status=422)
+                return
+
+            ledger.append(
+                occurred_at=datetime.now(UTC),
+                event_type="distribution.topology_audit.completed",
+                actor_id="gridguard-server",
+                correlation_id="topology-audit",
+                subject_type="topology",
+                subject_id="distribution-feeders",
+                payload={
+                    "total_buses_checked": audit_res.total_buses_checked,
+                    "mismatch_count": audit_res.mismatch_count,
+                    "gis_accuracy_pct": audit_res.gis_accuracy_pct,
+                },
+            )
+            self.send_json(audit_res.model_dump(mode="json"))
 
         else:
             self.send_json({"error": "Unknown POST API endpoint"}, status=404)
